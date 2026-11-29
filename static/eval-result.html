@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eval results · Trip planner</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e6e8ee; --muted:#8b93a7;
+          --ok:#3ecf8e; --bad:#ff5d5d; --accent:#6ea8fe; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,sans-serif; }
+  main { max-width:1000px; margin:0 auto; padding:24px 16px 64px; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  h1 { font-size:20px; margin:0; }
+  a { color:var(--accent); }
+  select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
+  .controls { display:flex; gap:8px; flex-wrap:wrap; align-items:center; color:var(--muted); font-size:13px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:20px 0; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .card .label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .card .value { font-size:28px; font-weight:700; margin-top:2px; }
+  .card .sub { color:var(--muted); font-size:12px; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:8px; }
+  .bar > i { display:block; height:100%; background:var(--ok); }
+  .case { background:var(--panel); border:1px solid var(--line); border-radius:12px; margin-bottom:10px; }
+  .case > summary { list-style:none; cursor:pointer; padding:12px 16px; display:flex; gap:12px; align-items:center; }
+  .case > summary::-webkit-details-marker { display:none; }
+  .badge { font-size:12px; font-weight:700; padding:2px 8px; border-radius:6px; min-width:48px; text-align:center; }
+  .badge.pass { background:rgba(62,207,142,.15); color:var(--ok); }
+  .badge.fail { background:rgba(255,93,93,.15); color:var(--bad); }
+  .case .name { font-weight:600; }
+  .case .desc { color:var(--muted); font-size:13px; flex:1; }
+  .case .meta { color:var(--muted); font-size:12px; white-space:nowrap; }
+  .body { border-top:1px solid var(--line); padding:12px 16px 16px; }
+  .checks { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+  .chip { font-size:12px; padding:3px 9px; border-radius:999px; border:1px solid var(--line); }
+  .chip.pass { color:var(--ok); border-color:rgba(62,207,142,.4); }
+  .chip.fail { color:var(--bad); border-color:rgba(255,93,93,.5); background:rgba(255,93,93,.08); }
+  .detail { color:var(--bad); font-size:13px; margin:4px 0; }
+  .answer { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 14px; font-size:14px; max-height:380px; overflow:auto; }
+  .answer h1,.answer h2,.answer h3 { font-size:15px; margin:12px 0 4px; }
+  .muted { color:var(--muted); }
+  .empty { text-align:center; margin-top:80px; color:var(--muted); }
+  code { background:var(--panel); padding:2px 6px; border-radius:4px; }
+  .compare { width:100%; border-collapse:collapse; margin-bottom:16px; font-size:14px; }
+  .compare th,.compare td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); }
+  .compare th { color:var(--muted); font-weight:500; font-size:12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Eval results</h1>
+    <div class="controls">
+      <label>Run <select id="run"></select></label>
+      <label>Compare with <select id="cmp"></select></label>
+      <a href="/">← Chat</a>
+    </div>
+  </header>
+  <div id="app"></div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let runs = [];
+
+function stats(results) {
+  const checks = results.flatMap(r => r.checks);
+  const grounded = checks.filter(c => c.check === "grounded");
+  return {
+    cases: results.length,
+    casesOk: results.filter(r => r.checks.every(c => c.ok)).length,
+    checks: checks.length,
+    checksOk: checks.filter(c => c.ok).length,
+    groundN: grounded.length,
+    groundOk: grounded.filter(c => c.ok).length,
+    searches: results.reduce((a, r) => a + (r.search_calls || 0), 0),
+    seconds: results.reduce((a, r) => a + (r.seconds || 0), 0),
+  };
+}
+
+function label(run) {
+  const t = run.time.replace(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/, "$1-$2-$3 $4:$5");
+  return `${t} · ${run.model}`;
+}
+
+function card(label, value, sub, cls = "", pct = null) {
+  return `<div class="card"><div class="label">${label}</div><div class="value ${cls}">${value}</div>
+    <div class="sub">${sub}</div>${pct === null ? "" : `<div class="bar"><i style="width:${pct}%"></i></div>`}</div>`;
+}
+
+function renderCase(r) {
+  const pass = r.checks.every(c => c.ok);
+  const chips = r.checks.map(c => `<span class="chip ${c.ok ? "pass" : "fail"}">${c.ok ? "✓" : "✗"} ${esc(c.check)}</span>`).join("");
+  const fails = r.checks.filter(c => !c.ok && c.detail).map(c => `<div class="detail"><b>${esc(c.check)}</b>: ${esc(c.detail)}</div>`).join("");
+  const answer = r.answer ? marked.parse(r.answer) : `<span class="muted">No answer (the agent asked a follow-up or crashed).</span>`;
+  return `<details class="case" ${pass ? "" : "open"}>
+    <summary><span class="badge ${pass ? "pass" : "fail"}">${pass ? "PASS" : "FAIL"}</span>
+      <span class="name">${esc(r.case)}</span><span class="desc">${esc(r.description)}</span>
+      <span class="meta">${r.search_calls} searches · ${r.seconds}s</span></summary>
+    <div class="body"><div class="checks">${chips}</div>${fails}<div class="answer">${answer}</div></div></details>`;
+}
+
+function renderCompare(a, b) {
+  const sa = stats(a.results), sb = stats(b.results);
+  const pct = (n, d) => d ? Math.round(100 * n / d) + "%" : "–";
+  const rows = [
+    ["Cases passed", `${sa.casesOk}/${sa.cases}`, `${sb.casesOk}/${sb.cases}`],
+    ["Checks passed", `${sa.checksOk}/${sa.checks}`, `${sb.checksOk}/${sb.checks}`],
+    ["Grounding", pct(sa.groundOk, sa.groundN), pct(sb.groundOk, sb.groundN)],
+    ["SearchApi calls", sa.searches, sb.searches],
+    ["Total time", sa.seconds.toFixed(1) + "s", sb.seconds.toFixed(1) + "s"],
+  ];
+  const byCase = new Map(b.results.map(r => [r.case, r]));
+  const caseRows = a.results.map(r => {
+    const o = byCase.get(r.case); const ok = (x) => x ? (x.checks.every(c => c.ok) ? '<span class="ok">PASS</span>' : '<span class="bad">FAIL</span>') : "–";
+    return `<tr><td>${esc(r.case)}</td><td>${ok(r)}</td><td>${ok(o)}</td></tr>`;
+  }).join("");
+  return `<table class="compare"><tr><th>Metric</th><th>${esc(a.model)}</th><th>${esc(b.model)}</th></tr>
+    ${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("")}
+    <tr><th>Case</th><th></th><th></th></tr>${caseRows}</table>`;
+}
+
+function render() {
+  const run = runs.find(r => r.id === $("#run").value);
+  const other = runs.find(r => r.id === $("#cmp").value);
+  const s = stats(run.results);
+  const allOk = s.casesOk === s.cases;
+  const gp = s.groundN ? Math.round(100 * s.groundOk / s.groundN) : null;
+  $("#app").innerHTML =
+    `<div class="cards">
+      ${card("Cases passed", `${s.casesOk}/${s.cases}`, allOk ? "all green" : `${s.cases - s.casesOk} failing`, allOk ? "ok" : "bad", 100 * s.casesOk / s.cases)}
+      ${card("Checks passed", `${s.checksOk}/${s.checks}`, "individual assertions", "", 100 * s.checksOk / s.checks)}
+      ${card("Grounding", gp === null ? "–" : gp + "%", gp === null ? "no answers checked" : `${s.groundOk}/${s.groundN} answers fully grounded`, gp === 100 ? "ok" : gp === null ? "" : "bad", gp)}
+      ${card("SearchApi calls", s.searches, "cost of this run (credits)")}
+      ${card("Time", s.seconds.toFixed(1) + "s", esc(run.model))}
+    </div>` +
+    (other && other.id !== run.id ? renderCompare(run, other) : "") +
+    run.results.map(renderCase).join("");
+}
+
+async function init() {
+  let res;
+  try { res = await (await fetch("/api/eval-results")).json(); } catch (e) { res = []; }
+  runs = res;
+  if (!runs.length) {
+    $("#app").innerHTML = `<div class="empty">No eval runs yet.<br>Run <code>python -m evals.run --offline</code> then refresh.</div>`;
+    return;
+  }
+  $("#run").innerHTML = runs.map(r => `<option value="${esc(r.id)}">${esc(label(r))}</option>`).join("");
+  $("#cmp").innerHTML = `<option value="">none</option>` + runs.map(r => `<option value="${esc(r.id)}">${esc(label(r))}</option>`).join("");
+  $("#run").onchange = $("#cmp").onchange = render;
+  render();
+}
+init();
+</script>
+</body>
+</html>
