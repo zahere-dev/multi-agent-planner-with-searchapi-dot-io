@@ -65,6 +65,7 @@ Nothing else is wired up: LangChain/LangGraph pick the variables up automaticall
 .venv/bin/python -m evals.run --offline --bad-writer  # proves the grounding check catches invented data
 ```
 
+- **See results in the browser:** start the server (`uvicorn app.main:app --reload`) and open http://localhost:8000/eval-result. It lists every saved run with pass/fail per case, grounding %, SearchApi calls, each answer and the failing check's reason. Pick a second run under "Compare with" to put two models side by side. Refresh after a new `evals.run`.
 - `evals/cases.py`: 8 cases (happy path, airport resolution, retry loop, impossible budget, missing info, past dates). Assertions are on final state, not wording.
 - `evals/grounding.py`: every price and flight number in the answer must appear in the SearchApi data the tools returned. Deterministic, no judge model. It does not check free-text names; an LLM judge would be the next step.
 - Results are saved to `evals/results/` (git-ignored). Exit code is non-zero if any check fails, so it works in CI.

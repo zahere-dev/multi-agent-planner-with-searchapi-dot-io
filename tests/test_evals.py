@@ -45,3 +45,16 @@ async def test_hallucinating_writer_fails_grounding():
     results = await _run(bad=True)
     grounded = [c for r in results for c in r["checks"] if c["check"] == "grounded"]
     assert grounded and not any(c["ok"] for c in grounded)
+
+
+def test_eval_results_endpoint_and_page():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    c = TestClient(app)
+    runs = c.get("/api/eval-results").json()
+    assert isinstance(runs, list)
+    for r in runs:
+        assert {"id", "time", "model", "results"} <= r.keys()
+    page = c.get("/eval-result")
+    assert page.status_code == 200 and "Eval results" in page.text

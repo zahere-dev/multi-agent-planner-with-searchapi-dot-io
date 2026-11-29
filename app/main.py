@@ -87,6 +87,28 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
+RESULTS = Path(__file__).parent.parent / "evals" / "results"
+
+
+@app.get("/api/eval-results")
+def eval_results():
+    """Every saved eval run (newest first). Files are written by `python -m evals.run`."""
+    runs = []
+    for p in sorted(RESULTS.glob("*.json"), reverse=True) if RESULTS.exists() else []:
+        try:
+            results = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue  # skip a half-written or corrupt file
+        stamp, _, model = p.stem.partition("_")
+        runs.append({"id": p.stem, "time": stamp, "model": model, "results": results})
+    return runs
+
+
+@app.get("/eval-result")
+def eval_result_page():
+    return FileResponse(STATIC / "eval-result.html")
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
